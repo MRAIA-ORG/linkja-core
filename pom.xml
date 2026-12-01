@@ -37,8 +37,8 @@
         <maven.compiler.release>25</maven.compiler.release>
 
         <junit.version>6.1.3</junit.version>
-        <mockito.version>5.24.0</mockito.version>
-        <bouncycastle.version>1.86</bouncycastle.version>
+        <mockito.version>5.25.0</mockito.version>
+        <bouncycastle.version>1.87</bouncycastle.version>
         <linkja.crypto.version>1.0.1</linkja.crypto.version>
         <!-- Folder that holds the liblinkjacrypto library for the tests. -->
         <native.lib.dir>${project.basedir}/lib</native.lib.dir>
