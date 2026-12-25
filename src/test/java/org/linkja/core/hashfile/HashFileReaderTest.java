@@ -20,6 +20,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.linkja.core.hashfile.HashFileWriterTest.ReferenceCrypto;
+import static org.linkja.core.hashfile.HashFileWriterTest.assertNoFileLeftOpen;
 import static org.linkja.core.hashfile.HashFileWriterTest.openFileCount;
 import static org.linkja.core.hashfile.HashFileWriterTest.resource;
 import static org.linkja.core.hashfile.HashFileWriterTest.writeHashFile;
@@ -135,7 +136,7 @@ class HashFileReaderTest {
     Path empty = Files.createFile(folder.resolve("empty.enc"));
     long openFiles = openFileCount();
     assertThrows(LinkjaException.class, () -> new HashFileReader(empty, privateKey(), new ReferenceCrypto()));
-    assertEquals(openFiles, openFileCount());
+    assertNoFileLeftOpen(openFiles);
   }
 
   @Test
@@ -151,7 +152,7 @@ class HashFileReaderTest {
     IllegalStateException error = assertThrows(IllegalStateException.class,
       () -> new HashFileReader(file, privateKey(), failingCrypto));
     assertEquals("rsaDecrypt failed", error.getMessage());
-    assertEquals(openFiles, openFileCount());
+    assertNoFileLeftOpen(openFiles);
   }
 
   @Test
@@ -165,7 +166,7 @@ class HashFileReaderTest {
     };
     long openFiles = openFileCount();
     assertThrows(UnsatisfiedLinkError.class, () -> new HashFileReader(file, privateKey(), failingCrypto));
-    assertEquals(openFiles, openFileCount());
+    assertNoFileLeftOpen(openFiles);
   }
 
   @ParameterizedTest
@@ -182,7 +183,7 @@ class HashFileReaderTest {
       () -> new HashFileReader(file, privateKey(), new ReferenceCrypto()));
     assertEquals(String.format("A v1 hash file has 11 hash columns, but its header says %d", numHashColumns),
       error.getMessage());
-    assertEquals(openFiles, openFileCount());
+    assertNoFileLeftOpen(openFiles);
   }
 
   @ParameterizedTest

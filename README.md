@@ -19,7 +19,7 @@ Then, from this folder:
 
 This compiles the code, runs all unit tests, and puts the JAR in the `target` folder, e.g. `target/linkja-core-2.0.0-SNAPSHOT.jar`. If you do not give `native.lib.dir`, the tests look for the library in the `lib` folder.
 
-With the public build, one test skips: `NativeCryptoSecretsTest`. It calls `createSecureHash`, the one function that needs the secret. To run it, compile the C library with the published test secret from [linkja-test-data](https://github.com/MRAIA-ORG/linkja-test-data). From a linkja-crypto clone, with a linkja-test-data clone beside it:
+With the public build, one test skips: `NativeCryptoSecretsTest`. It calls `createSecureHash`, the one function that needs the secret. To run it, compile the C library with a secret. CI uses the published test secret from [linkja-test-data](https://github.com/MRAIA-ORG/linkja-test-data). To do the same as CI, run these commands from a linkja-crypto clone, with a linkja-test-data clone beside it:
 
 ```
 mvn install -DskipTests
