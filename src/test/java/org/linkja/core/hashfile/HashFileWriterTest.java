@@ -217,8 +217,8 @@ class HashFileWriterTest {
   }
 
   /**
-   * The number of files this JVM has open, or -1 on a JVM that cannot count them (e.g. on Windows). There, two calls
-   * both give -1, so a test that compares them checks nothing about open files but still runs its other checks.
+   * The number of files this JVM has open, or -1 on a JVM that cannot count them (e.g. on Windows). There,
+   * assertNoFileLeftOpen skips the test.
    */
   static long openFileCount() {
     OperatingSystemMXBean bean = ManagementFactory.getOperatingSystemMXBean();
