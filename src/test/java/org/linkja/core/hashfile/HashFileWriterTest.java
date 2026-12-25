@@ -22,6 +22,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Shows that HashFileWriter writes the same bytes as linkja-hashing 1.1.1 (ADR 0001). The reference file, its input
@@ -155,7 +156,7 @@ class HashFileWriterTest {
     long openFiles = openFileCount();
     assertThrows(LinkjaException.class, () -> new HashFileWriter(folder.resolve("hashes.enc"), longSiteId, PROJECT_ID,
       resource("public-test.key").toFile(), new ReferenceCrypto()));
-    assertEquals(openFiles, openFileCount());
+    assertNoFileLeftOpen(openFiles);
   }
 
   @Test
@@ -170,7 +171,7 @@ class HashFileWriterTest {
     IllegalStateException error = assertThrows(IllegalStateException.class, () -> new HashFileWriter(
       folder.resolve("hashes.enc"), SITE_ID, PROJECT_ID, resource("public-test.key").toFile(), failingCrypto));
     assertEquals("rsaEncrypt failed", error.getMessage());
-    assertEquals(openFiles, openFileCount());
+    assertNoFileLeftOpen(openFiles);
   }
 
   @Test
@@ -184,7 +185,7 @@ class HashFileWriterTest {
     long openFiles = openFileCount();
     assertThrows(UnsatisfiedLinkError.class, () -> new HashFileWriter(folder.resolve("hashes.enc"), SITE_ID,
       PROJECT_ID, resource("public-test.key").toFile(), failingCrypto));
-    assertEquals(openFiles, openFileCount());
+    assertNoFileLeftOpen(openFiles);
   }
 
   @Test
@@ -209,9 +210,15 @@ class HashFileWriterTest {
     assertArrayEquals(new Throwable[] {closeError}, failure.getSuppressed());
   }
 
+  static void assertNoFileLeftOpen(long before) {
+    assumeTrue(ManagementFactory.getOperatingSystemMXBean() instanceof UnixOperatingSystemMXBean, "no open file count");
+    assertTrue(before >= 0, "open file count is " + before);
+    assertEquals(before, openFileCount());
+  }
+
   /**
-   * The number of files this JVM has open, or -1 on a JVM that cannot count them (e.g. on Windows). There, two calls
-   * both give -1, so a test that compares them checks nothing about open files but still runs its other checks.
+   * The number of files this JVM has open, or -1 on a JVM that cannot count them (e.g. on Windows). There,
+   * assertNoFileLeftOpen skips the test.
    */
   static long openFileCount() {
     OperatingSystemMXBean bean = ManagementFactory.getOperatingSystemMXBean();
