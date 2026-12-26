@@ -222,7 +222,13 @@ class EncryptedHashFileMetadataTest {
   }
 
   private static Crypto passThroughCrypto(boolean returnNullOnDecrypt) {
+    return passThroughCryptoFailingAfter(returnNullOnDecrypt ? 0 : Integer.MAX_VALUE);
+  }
+
+  private static Crypto passThroughCryptoFailingAfter(int succeedingDecrypts) {
     return new FakeCrypto() {
+      private int decryptCalls = 0;
+
       @Override
       public RsaResult rsaEncrypt(byte[] data, byte[] key) {
         RsaResult result = new RsaResult();
@@ -233,9 +239,10 @@ class EncryptedHashFileMetadataTest {
 
       @Override
       public RsaResult rsaDecrypt(byte[] data, byte[] key) {
-        if (returnNullOnDecrypt) {
+        if (decryptCalls >= succeedingDecrypts) {
           return null;
         }
+        decryptCalls++;
         RsaResult result = new RsaResult();
         result.data = data.clone();
         result.length = data.length;
@@ -244,21 +251,42 @@ class EncryptedHashFileMetadataTest {
     };
   }
 
-  private static void assertPassphraseDecryptError(File encryptedPrivateKey) throws Exception {
+  private static String expectedPassphraseError(String elementName) {
+    return String.format(
+      "Cannot decrypt the %s in the hash file envelope. "
+        + "This private key is passphrase-protected. "
+        + "The passphrase is asked two times: once for the session key and once for the crypto signature. "
+        + "The passphrase can be wrong or not entered. "
+        + "The private key must also be the 2048-bit RSA key in PEM format that matches this file, or the file can be damaged.",
+      elementName);
+  }
+
+  private static String expectedPlainKeyError(String elementName) {
+    return String.format(
+      "Cannot decrypt the %s in the hash file envelope. "
+        + "The private key must be the 2048-bit RSA key in PEM format that matches this file, or the file can be damaged.",
+      elementName);
+  }
+
+  private static LinkjaException readExpectingError(File privateKey, Crypto decryptCrypto) throws Exception {
     byte[] sessionKey = AesEncryptParameters.generate(32, 16, 128).getKey();
     String cryptoSignature = "ABCDABCDABCDABCDABCDABCDABCDABCD";
     File publicKeyFile = new File(EncryptedHashFileMetadataTest.class.getClassLoader().getResource("public-test.key").toURI());
     byte[] validFileBytes = writeMetadataBytes(sessionKey, cryptoSignature, publicKeyFile, passThroughCrypto(false));
     BufferedInputStream inputStream = new BufferedInputStream(new ByteArrayInputStream(validFileBytes));
 
-    LinkjaException error = assertThrows(LinkjaException.class,
-      () -> EncryptedHashFileMetadata.read(inputStream, encryptedPrivateKey, passThroughCrypto(true)));
-    assertEquals(
-      "Cannot decrypt the session key in the hash file envelope. "
-        + "This private key is passphrase-protected (prompted twice: once for the session key and once for the crypto signature). "
-        + "The passphrase can be wrong or not entered. "
-        + "The private key must also be the 2048-bit RSA key in PEM format that matches this file, or the file can be damaged.",
-      error.getMessage());
+    return assertThrows(LinkjaException.class,
+      () -> EncryptedHashFileMetadata.read(inputStream, privateKey, decryptCrypto));
+  }
+
+  private static void assertPassphraseDecryptError(File encryptedPrivateKey) throws Exception {
+    LinkjaException error = readExpectingError(encryptedPrivateKey, passThroughCrypto(true));
+    assertEquals(expectedPassphraseError("session key"), error.getMessage());
+  }
+
+  private static void assertPlainKeyDecryptError(File plainPrivateKey) throws Exception {
+    LinkjaException error = readExpectingError(plainPrivateKey, passThroughCrypto(true));
+    assertEquals(expectedPlainKeyError("session key"), error.getMessage());
   }
 
   @Test
@@ -272,6 +300,85 @@ class EncryptedHashFileMetadataTest {
     File encryptedKey = writeEncryptedTraditionalPrivateKey(
       folder.resolve("traditional-encrypted.key"), generateRsaKeyPair(2048));
     assertPassphraseDecryptError(encryptedKey);
+  }
+
+  @Test
+  void read_namesCryptoSignatureWhenSecondDecryptReturnsNull(@TempDir Path folder) throws Exception {
+    KeyPair keyPair = generateRsaKeyPair(2048);
+    File encryptedKey = writeEncryptedPkcs8PrivateKey(folder.resolve("pkcs8-encrypted.key"), keyPair);
+    File plainKey = writePem(folder.resolve("plain.key"), keyPair.getPrivate());
+
+    LinkjaException encryptedError = readExpectingError(encryptedKey, passThroughCryptoFailingAfter(1));
+    assertEquals(expectedPassphraseError("crypto signature"), encryptedError.getMessage());
+
+    LinkjaException plainError = readExpectingError(plainKey, passThroughCryptoFailingAfter(1));
+    assertEquals(expectedPlainKeyError("crypto signature"), plainError.getMessage());
+  }
+
+  @Test
+  void read_matchesTraditionalPemProcTypeWhitespaceVariants(@TempDir Path folder) throws Exception {
+    File baseKey = writeEncryptedTraditionalPrivateKey(
+      folder.resolve("base-traditional.key"), generateRsaKeyPair(2048));
+    String basePem = Files.readString(baseKey.toPath(), StandardCharsets.US_ASCII);
+
+    String[] acceptedHeaders = {
+      "Proc-Type: 4, ENCRYPTED",
+      "Proc-Type:4,ENCRYPTED",
+      "Proc-Type:  4,ENCRYPTED",
+      "Proc-Type:\t4,\tENCRYPTED"
+    };
+    for (int i = 0; i < acceptedHeaders.length; i++) {
+      Path variantPath = folder.resolve("proc-type-accepted-" + i + ".key");
+      Files.writeString(variantPath,
+        basePem.replace("Proc-Type: 4,ENCRYPTED", acceptedHeaders[i]),
+        StandardCharsets.US_ASCII);
+      assertPassphraseDecryptError(variantPath.toFile());
+    }
+
+    Path rejectedPath = folder.resolve("proc-type-space-before-comma.key");
+    Files.writeString(rejectedPath,
+      basePem.replace("Proc-Type: 4,ENCRYPTED", "Proc-Type: 4 ,ENCRYPTED"),
+      StandardCharsets.US_ASCII);
+    assertPlainKeyDecryptError(rejectedPath.toFile());
+  }
+
+  @Test
+  void read_explainsPassphraseForEncryptedKeysWithCrlfLineEndings(@TempDir Path folder) throws Exception {
+    KeyPair keyPair = generateRsaKeyPair(2048);
+    File pkcs8Key = writeEncryptedPkcs8PrivateKey(folder.resolve("pkcs8-lf.key"), keyPair);
+    File traditionalKey = writeEncryptedTraditionalPrivateKey(folder.resolve("traditional-lf.key"), keyPair);
+
+    String pkcs8Crlf = Files.readString(pkcs8Key.toPath(), StandardCharsets.US_ASCII)
+      .replace("\r\n", "\n")
+      .replace("\n", "\r\n");
+    Path pkcs8CrlfPath = folder.resolve("pkcs8-crlf.key");
+    Files.writeString(pkcs8CrlfPath, pkcs8Crlf, StandardCharsets.US_ASCII);
+    assertPassphraseDecryptError(pkcs8CrlfPath.toFile());
+
+    String traditionalCrlf = Files.readString(traditionalKey.toPath(), StandardCharsets.US_ASCII)
+      .replace("Proc-Type: 4,ENCRYPTED", "Proc-Type: 4, ENCRYPTED")
+      .replace("\r\n", "\n")
+      .replace("\n", "\r\n");
+    Path traditionalCrlfPath = folder.resolve("traditional-crlf.key");
+    Files.writeString(traditionalCrlfPath, traditionalCrlf, StandardCharsets.US_ASCII);
+    assertPassphraseDecryptError(traditionalCrlfPath.toFile());
+  }
+
+  @Test
+  void read_ignoresEncryptedMarkersInNonHeaderLinesAbovePlainKey(@TempDir Path folder) throws Exception {
+    File basePlainKey = writePem(folder.resolve("plain-base.key"), generateRsaKeyPair(2048).getPrivate());
+    String plainPem = Files.readString(basePlainKey.toPath(), StandardCharsets.US_ASCII);
+
+    String[] commentLines = {
+      "# was BEGIN ENCRYPTED PRIVATE KEY\n",
+      "# Proc-Type: 4,ENCRYPTED\n",
+      "# Proc-Type: 4, ENCRYPTED\n"
+    };
+    for (int i = 0; i < commentLines.length; i++) {
+      Path commentedPath = folder.resolve("plain-with-comment-" + i + ".key");
+      Files.writeString(commentedPath, commentLines[i] + plainPem, StandardCharsets.US_ASCII);
+      assertPlainKeyDecryptError(commentedPath.toFile());
+    }
   }
 
   @Test
