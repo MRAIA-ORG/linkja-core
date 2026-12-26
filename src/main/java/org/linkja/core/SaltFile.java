@@ -91,7 +91,7 @@ public class SaltFile {
       throw new LinkjaException("The salt file must contain exactly one line");
     }
 
-    String[] saltParts = saltMessage.get(0).split(SALT_FILE_DELIMITER);
+    String[] saltParts = saltMessage.get(0).split(SALT_FILE_DELIMITER, -1);
     loadFromParts(saltParts);
   }
 
@@ -104,6 +104,15 @@ public class SaltFile {
     if (saltFile == null) {
       throw new LinkjaException("You must specify the salt file to save");
     }
+    // Check everything before the PrintWriter opens, so that a failure writes no file
+    if (site == null) {
+      throw new LinkjaException("Site cannot be null");
+    }
+    rejectSaltFileSeparators("site ID", site.getSiteID());
+    rejectSaltFileSeparators("site name", site.getSiteName());
+    rejectSaltFileSeparators("private salt", getPrivateSalt());
+    rejectSaltFileSeparators("project salt", getProjectSalt());
+    rejectSaltFileSeparators("project name", getProjectName());
 
     try (PrintWriter out = new PrintWriter(saltFile)) {
       out.print(site.getSiteID());
@@ -118,8 +127,15 @@ public class SaltFile {
     }
   }
 
+  // The message names the field only, because the value can be a secret salt
+  private static void rejectSaltFileSeparators(String fieldName, String value) throws LinkjaException {
+    if (value != null && (value.contains(SALT_FILE_DELIMITER) || value.contains("\r") || value.contains("\n"))) {
+      throw new LinkjaException(String.format("The %s cannot contain a comma or line break", fieldName));
+    }
+  }
+
   public void loadFromParts(String[] parts) throws LinkjaException {
-    if (parts == null || parts.length < NUM_SALT_PARTS) {
+    if (parts == null || parts.length != NUM_SALT_PARTS) {
       throw new LinkjaException("The salt file was not in the expected format.  Please confirm that you are referencing the correct file");
     }
 
