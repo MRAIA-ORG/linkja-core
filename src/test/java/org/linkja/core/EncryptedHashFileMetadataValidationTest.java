@@ -17,10 +17,13 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class EncryptedHashFileMetadataValidationTest {
@@ -255,5 +258,93 @@ class EncryptedHashFileMetadataValidationTest {
     byte[] bytes = buildHeaderBytes(1, null, null, 11, 0, Integer.MAX_VALUE, SIGNATURE.length(), null, null);
     assertEquals("The session key was corrupted and could not be read from the header",
       readExpectingError(bytes).getMessage());
+  }
+
+  // Sensitive key arrays are overwritten with zero bytes
+
+  /** Passes data through, keeps the private key and decrypted arrays, and can fail one decrypt call. */
+  private static final class CapturingCrypto extends FakeCrypto {
+    private final int failingCall;
+    private final List<byte[]> decrypted = new ArrayList<>();
+    private byte[] privateKey;
+
+    /** failingCall is the 1-based rsaDecrypt call that gives null, or 0 for no failure. */
+    private CapturingCrypto(int failingCall) {
+      this.failingCall = failingCall;
+    }
+
+    @Override
+    public RsaResult rsaDecrypt(byte[] data, byte[] key) {
+      privateKey = key;
+      if (decrypted.size() + 1 == failingCall) {
+        return null;
+      }
+      RsaResult result = passThroughCrypto().rsaDecrypt(data, key);
+      decrypted.add(result.data);
+      return result;
+    }
+  }
+
+  private static EncryptedHashFileMetadata read(byte[] headerBytes, Crypto crypto) throws Exception {
+    BufferedInputStream in = new BufferedInputStream(new ByteArrayInputStream(headerBytes));
+    return EncryptedHashFileMetadata.read(in, resourceFile("private-test.key"), crypto);
+  }
+
+  private static byte[] validHeaderBytes() throws IOException {
+    return buildHeaderBytes(1, null, null, 11, 0, SESSION_KEY.length, SIGNATURE.length(), null, null);
+  }
+
+  private static void assertZeroed(byte[] bytes) {
+    assertArrayEquals(new byte[bytes.length], bytes);
+  }
+
+  @Test
+  void read_zeroesThePrivateKeyBytesOnSuccess() throws Exception {
+    CapturingCrypto crypto = new CapturingCrypto(0);
+    EncryptedHashFileMetadata metadata = read(validHeaderBytes(), crypto);
+    assertZeroed(crypto.privateKey);
+    assertArrayEquals(SESSION_KEY, metadata.getSessionKey());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void read_zeroesThePrivateKeyBytesWhenADecryptFails(int failingCall) throws Exception {
+    CapturingCrypto crypto = new CapturingCrypto(failingCall);
+    assertThrows(LinkjaException.class, () -> read(validHeaderBytes(), crypto));
+    assertZeroed(crypto.privateKey);
+  }
+
+  @Test
+  void read_zeroesTheSessionKeyWhenTheSecondDecryptFails() throws Exception {
+    CapturingCrypto crypto = new CapturingCrypto(2);
+    assertThrows(LinkjaException.class, () -> read(validHeaderBytes(), crypto));
+    assertZeroed(crypto.decrypted.get(0));
+  }
+
+  @Test
+  void read_zeroesTheSessionKeyWhenTheEnvelopeEndIsCut() throws Exception {
+    CapturingCrypto crypto = new CapturingCrypto(0);
+    byte[] bytes = validHeaderBytes();
+    assertThrows(LinkjaException.class, () -> read(Arrays.copyOf(bytes, bytes.length - 2), crypto));
+    assertZeroed(crypto.decrypted.get(0));
+  }
+
+  @Test
+  void read_zeroesTheDecryptedDataWhenItsLengthIsWrong() throws Exception {
+    CapturingCrypto crypto = new CapturingCrypto(0);
+    byte[] bytes = buildHeaderBytes(1, null, null, 11, 0, SESSION_KEY.length + 1, SIGNATURE.length(), null, null);
+    assertThrows(LinkjaException.class, () -> read(bytes, crypto));
+    assertZeroed(crypto.decrypted.get(0));
+  }
+
+  @Test
+  void clearSessionKey_zeroesTheArrayAndCanRunTwice() {
+    EncryptedHashFileMetadata metadata = new EncryptedHashFileMetadata();
+    byte[] key = SESSION_KEY.clone();
+    metadata.setSessionKey(key);
+    metadata.clearSessionKey();
+    metadata.clearSessionKey();
+    assertZeroed(key);
+    assertNull(metadata.getSessionKey());
   }
 }

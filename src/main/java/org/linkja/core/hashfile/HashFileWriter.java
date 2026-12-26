@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 
 /**
  * Writes a v1 hash file, byte for byte the same as linkja-hashing 1.1.1 (ADR 0001).
@@ -21,7 +22,8 @@ import java.nio.file.StandardOpenOption;
  * deletes that partial file. writeRow writes the secure hash of each of the 11 plain hash values of one row. An empty
  * or null PIDHASH stops writeRow with an error, because a v1 file never has a row without one. Any other empty or null
  * value is written as 64 zero bytes, the same as linkja-hashing 1.1.1. close writes the final row count into the
- * header. A caller whose run fails after construction removes the file itself.
+ * header. A caller whose run fails after construction removes the file itself. close and a failed constructor overwrite
+ * the session key arrays with zero bytes.
  */
 public class HashFileWriter implements Closeable {
   public static final int SESSION_KEY_LENGTH = 32;
@@ -39,17 +41,35 @@ public class HashFileWriter implements Closeable {
     throws IOException, LinkjaException {
     this.path = path;
     this.crypto = crypto;
-    this.sessionKey = crypto.generateKey(SESSION_KEY_LENGTH);
-    this.metadata = new EncryptedHashFileMetadata(siteId, projectId, HashRule.values().length, 0, sessionKey,
-      crypto.getLibrarySignature());
-    this.stream = new BufferedOutputStream(Files.newOutputStream(path, StandardOpenOption.CREATE_NEW,
-      StandardOpenOption.WRITE));
+    byte[] generatedKey = crypto.generateKey(SESSION_KEY_LENGTH);
+    EncryptedHashFileMetadata createdMetadata = null;
+    BufferedOutputStream openedStream = null;
     try {
-      metadata.write(stream, aggregatorPublicKey, crypto);
+      createdMetadata = new EncryptedHashFileMetadata(siteId, projectId, HashRule.values().length, 0, generatedKey,
+        crypto.getLibrarySignature());
+      openedStream = new BufferedOutputStream(Files.newOutputStream(path, StandardOpenOption.CREATE_NEW,
+        StandardOpenOption.WRITE));
+      createdMetadata.write(openedStream, aggregatorPublicKey, crypto);
     } catch (Throwable e) {
-      closeAfterFailure(stream, e);
-      deleteAfterFailure(path, e);
+      clearKeys(generatedKey, createdMetadata);
+      // A stream means this constructor created the file. A file that was there before stays unchanged.
+      if (openedStream != null) {
+        closeAfterFailure(openedStream, e);
+        deleteAfterFailure(path, e);
+      }
       throw e;
+    }
+    this.sessionKey = generatedKey;
+    this.metadata = createdMetadata;
+    this.stream = openedStream;
+  }
+
+  private static void clearKeys(byte[] sessionKey, EncryptedHashFileMetadata metadata) {
+    if (sessionKey != null) {
+      Arrays.fill(sessionKey, (byte) 0);
+    }
+    if (metadata != null) {
+      metadata.clearSessionKey();
     }
   }
 
@@ -101,12 +121,14 @@ public class HashFileWriter implements Closeable {
   /** Closes the file and writes the final row count into its header. */
   @Override
   public void close() throws IOException {
-    stream.close();
-    metadata.setNumHashRows(numRows);
     try {
+      stream.close();
+      metadata.setNumHashRows(numRows);
       metadata.writeUpdatedNumHashRows(path.toFile());
     } catch (LinkjaException e) {
       throw new IOException(e);
+    } finally {
+      clearKeys(sessionKey, metadata);
     }
   }
 }

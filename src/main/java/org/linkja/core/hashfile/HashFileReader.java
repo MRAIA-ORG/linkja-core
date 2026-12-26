@@ -18,7 +18,8 @@ import java.nio.file.Path;
  * The constructor reads the header and the envelope, and unlocks the session key with the RSA private key. A bad or
  * truncated header, or one without 11 hash columns, throws LinkjaException with a message that names the part that is
  * wrong. readRow gives the values of one row, in HashRule order: each secure hash with the session key, row ID and
- * token ID taken out again, in upper case, and "" for an empty value (64 zero bytes).
+ * token ID taken out again, in upper case, and "" for an empty value (64 zero bytes). close and a failed constructor
+ * overwrite the session key with zero bytes.
  */
 public class HashFileReader implements Closeable {
   private final Crypto crypto;
@@ -29,16 +30,21 @@ public class HashFileReader implements Closeable {
   public HashFileReader(Path path, File rsaPrivateKey, Crypto crypto) throws IOException, LinkjaException {
     this.crypto = crypto;
     this.stream = new BufferedInputStream(Files.newInputStream(path));
+    EncryptedHashFileMetadata readMetadata = null;
     try {
-      this.metadata = EncryptedHashFileMetadata.read(stream, rsaPrivateKey, crypto);
-      if (metadata.getNumHashColumns() != HashRule.values().length) {
+      readMetadata = EncryptedHashFileMetadata.read(stream, rsaPrivateKey, crypto);
+      if (readMetadata.getNumHashColumns() != HashRule.values().length) {
         throw new LinkjaException(String.format("A v1 hash file has %d hash columns, but its header says %d",
-          HashRule.values().length, metadata.getNumHashColumns()));
+          HashRule.values().length, readMetadata.getNumHashColumns()));
       }
     } catch (Throwable e) {
+      if (readMetadata != null) {
+        readMetadata.clearSessionKey();
+      }
       HashFileWriter.closeAfterFailure(stream, e);
       throw e;
     }
+    this.metadata = readMetadata;
   }
 
   /** The header of the file: site ID, project ID, number of hash columns and rows, and the session key. */
@@ -107,6 +113,10 @@ public class HashFileReader implements Closeable {
 
   @Override
   public void close() throws IOException {
-    stream.close();
+    try {
+      stream.close();
+    } finally {
+      metadata.clearSessionKey();
+    }
   }
 }

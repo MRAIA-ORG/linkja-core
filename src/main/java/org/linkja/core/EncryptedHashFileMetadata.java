@@ -148,7 +148,8 @@ public class EncryptedHashFileMetadata {
 
   /**
    * Reads the header and envelope. The envelope is unlocked with crypto.rsaDecrypt. Throws LinkjaException if
-   * decryption returns null.
+   * decryption returns null. The private key bytes are zeroed, and so is the session key if the read fails. On
+   * success, the caller calls clearSessionKey when it no longer needs the session key.
    */
   public static EncryptedHashFileMetadata read(BufferedInputStream stream, File rsaPrivateKey, Crypto crypto)
     throws IOException, LinkjaException {
@@ -204,14 +205,30 @@ public class EncryptedHashFileMetadata {
     readBlockNameFromStream(stream, "envelope start", ENVELOPE_START_BLOCK);
 
     byte[] rsaPrivateKeyBytes = Files.readAllBytes(rsaPrivateKey.toPath());
-    byte[] sessionKey = readAndDecryptFromStream(stream, rsaPrivateKeyBytes, "session key", sessionKeySize, crypto);
-    String cryptoSignature = new String(readAndDecryptFromStream(stream, rsaPrivateKeyBytes, "crypto signature",
-      cryptoSignatureSize, crypto));
+    byte[] sessionKey = null;
+    String cryptoSignature;
+    try {
+      sessionKey = readAndDecryptFromStream(stream, rsaPrivateKeyBytes, "session key", sessionKeySize, crypto);
+      cryptoSignature = new String(readAndDecryptFromStream(stream, rsaPrivateKeyBytes, "crypto signature",
+        cryptoSignatureSize, crypto));
+    } catch (Throwable e) {
+      if (sessionKey != null) {
+        Arrays.fill(sessionKey, (byte) 0);
+      }
+      throw e;
+    } finally {
+      Arrays.fill(rsaPrivateKeyBytes, (byte) 0);
+    }
 
     metadata.setSessionKey(sessionKey);
     metadata.setCryptoSignature(cryptoSignature);
 
-    readBlockNameFromStream(stream, "envelope end", ENVELOPE_END_BLOCK);
+    try {
+      readBlockNameFromStream(stream, "envelope end", ENVELOPE_END_BLOCK);
+    } catch (Throwable e) {
+      metadata.clearSessionKey();
+      throw e;
+    }
 
     return metadata;
   }
@@ -246,6 +263,9 @@ public class EncryptedHashFileMetadata {
         dataElementName));
     }
     if (decryptResult.length != expectedLength) {
+      if (decryptResult.data != null) {
+        Arrays.fill(decryptResult.data, (byte) 0);
+      }
       throw new LinkjaException(String.format("The %s was corrupted and could not be read from the header", dataElementName));
     }
 
@@ -347,6 +367,14 @@ public class EncryptedHashFileMetadata {
 
   public void setSessionKey(byte[] sessionKey) {
     this.sessionKey = sessionKey;
+  }
+
+  /** Overwrites the session key array with zero bytes and drops it. Safe to call more than once. */
+  public void clearSessionKey() {
+    if (sessionKey != null) {
+      Arrays.fill(sessionKey, (byte) 0);
+      sessionKey = null;
+    }
   }
 
   public String getCryptoSignature() {
