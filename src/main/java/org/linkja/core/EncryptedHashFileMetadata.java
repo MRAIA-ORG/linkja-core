@@ -6,6 +6,7 @@ import org.linkja.core.crypto.NativeCrypto;
 import org.linkja.crypto.RsaResult;
 
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.Arrays;
 
@@ -21,6 +22,8 @@ public class EncryptedHashFileMetadata {
   private static final int MAX_ENCRYPTION_ALGORITHM_LENGTH = 15;
 
   private static final int INT_BLOCK_LEN = 4;
+  private static final String PKCS8_ENCRYPTED_KEY_MARKER = "BEGIN ENCRYPTED PRIVATE KEY";
+  private static final String TRADITIONAL_ENCRYPTED_KEY_MARKER = "Proc-Type: 4,ENCRYPTED";
 
   public static final int INPUT_BUFFER_LENGTH = 1024;
 
@@ -223,6 +226,14 @@ public class EncryptedHashFileMetadata {
     byte[] data = readByteArrayFromStream(stream, dataElementName);
     RsaResult decryptResult = crypto.rsaDecrypt(data, rsaPrivateKey);
     if (decryptResult == null) {
+      if (isPassphraseProtectedKey(rsaPrivateKey)) {
+        throw new LinkjaException(String.format(
+          "Cannot decrypt the %s in the hash file envelope. "
+            + "This private key is passphrase-protected (prompted twice: once for the session key and once for the crypto signature). "
+            + "The passphrase can be wrong or not entered. "
+            + "The private key must also be the 2048-bit RSA key in PEM format that matches this file, or the file can be damaged.",
+          dataElementName));
+      }
       throw new LinkjaException(String.format(
         "Cannot decrypt the %s in the hash file envelope. "
           + "The private key must be the 2048-bit RSA key in PEM format that matches this file, or the file can be damaged.",
@@ -233,6 +244,11 @@ public class EncryptedHashFileMetadata {
     }
 
     return decryptResult.data;
+  }
+
+  private static boolean isPassphraseProtectedKey(byte[] rsaPrivateKey) {
+    String pem = new String(rsaPrivateKey, StandardCharsets.US_ASCII);
+    return pem.contains(PKCS8_ENCRYPTED_KEY_MARKER) || pem.contains(TRADITIONAL_ENCRYPTED_KEY_MARKER);
   }
 
   private static String readStringFromStream(BufferedInputStream stream, String dataElementName) throws LinkjaException, IOException {

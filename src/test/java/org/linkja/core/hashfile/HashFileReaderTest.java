@@ -136,6 +136,7 @@ class HashFileReaderTest {
     Path empty = Files.createFile(folder.resolve("empty.enc"));
     long openFiles = openFileCount();
     assertThrows(LinkjaException.class, () -> new HashFileReader(empty, privateKey(), new ReferenceCrypto()));
+    assertTrue(Files.exists(empty));
     assertNoFileLeftOpen(openFiles);
   }
 
