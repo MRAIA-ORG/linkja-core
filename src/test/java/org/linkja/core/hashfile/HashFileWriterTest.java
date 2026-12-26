@@ -71,6 +71,30 @@ class HashFileWriterTest {
     }
   }
 
+  /** Keeps the session key array that generateKey gives, and the first array that rsaEncrypt locks. */
+  private static class CapturingCrypto extends ReferenceCrypto {
+    byte[] generatedKey;
+    byte[] lockedKey;
+
+    @Override
+    public byte[] generateKey(int length) {
+      generatedKey = super.generateKey(length);
+      return generatedKey;
+    }
+
+    @Override
+    public RsaResult rsaEncrypt(byte[] data, byte[] key) {
+      if (lockedKey == null) {
+        lockedKey = data;
+      }
+      return super.rsaEncrypt(data, key);
+    }
+  }
+
+  private static void assertZeroed(byte[] key) {
+    assertArrayEquals(new byte[HashFileWriter.SESSION_KEY_LENGTH], key);
+  }
+
   private static HashRule ruleNamed(String ruleName) {
     return Arrays.stream(HashRule.values()).filter(rule -> rule.ruleName().equals(ruleName)).findFirst().orElseThrow();
   }
@@ -281,9 +305,50 @@ class HashFileWriterTest {
     byte[] originalContent = "existing hash file content".getBytes(StandardCharsets.US_ASCII);
     Files.write(output, originalContent);
 
+    CapturingCrypto crypto = new CapturingCrypto();
     assertThrows(FileAlreadyExistsException.class,
-      () -> new HashFileWriter(output, SITE_ID, PROJECT_ID, resource("public-test.key").toFile(),
-        new ReferenceCrypto()));
+      () -> new HashFileWriter(output, SITE_ID, PROJECT_ID, resource("public-test.key").toFile(), crypto));
     assertArrayEquals(originalContent, Files.readAllBytes(output));
+    assertZeroed(crypto.generatedKey);
+  }
+
+  @Test
+  void close_zeroesBothSessionKeyArrays(@TempDir Path folder) throws Exception {
+    CapturingCrypto crypto = new CapturingCrypto();
+    new HashFileWriter(folder.resolve("hashes.enc"), SITE_ID, PROJECT_ID, resource("public-test.key").toFile(),
+      crypto).close();
+    assertZeroed(crypto.generatedKey);
+    assertZeroed(crypto.lockedKey);
+  }
+
+  @Test
+  void close_zeroesBothSessionKeyArraysWhenTheRowCountCannotBeWritten(@TempDir Path folder) throws Exception {
+    CapturingCrypto crypto = new CapturingCrypto();
+    Path output = folder.resolve("hashes.enc");
+    HashFileWriter writer = new HashFileWriter(output, SITE_ID, PROJECT_ID, resource("public-test.key").toFile(),
+      crypto);
+    // A folder at the output path stops close from opening the file again.
+    Files.delete(output);
+    Files.createDirectory(output);
+    assertThrows(IOException.class, writer::close);
+    assertZeroed(crypto.generatedKey);
+    assertZeroed(crypto.lockedKey);
+  }
+
+  @Test
+  void constructor_zeroesBothSessionKeyArraysWhenRsaEncryptFails(@TempDir Path folder) throws Exception {
+    CapturingCrypto crypto = new CapturingCrypto() {
+      @Override
+      public RsaResult rsaEncrypt(byte[] data, byte[] key) {
+        super.rsaEncrypt(data, key);
+        throw new IllegalStateException("rsaEncrypt failed");
+      }
+    };
+    Path output = folder.resolve("hashes.enc");
+    assertThrows(IllegalStateException.class, () -> new HashFileWriter(output, SITE_ID, PROJECT_ID,
+      resource("public-test.key").toFile(), crypto));
+    assertZeroed(crypto.generatedKey);
+    assertZeroed(crypto.lockedKey);
+    assertFalse(Files.exists(output));
   }
 }

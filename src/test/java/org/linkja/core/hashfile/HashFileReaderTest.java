@@ -16,6 +16,7 @@ import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
@@ -175,14 +176,26 @@ class HashFileReaderTest {
   @CsvSource({"10", "12", "2147483647"})
   void constructor_rejectsAHeaderWithoutElevenHashColumns(int numHashColumns, @TempDir Path folder) throws Exception {
     Path file = folder.resolve("hashes.enc");
+    byte[] sessionKey = new ReferenceCrypto().generateKey(HashFileWriter.SESSION_KEY_LENGTH);
     EncryptedHashFileMetadata metadata = new EncryptedHashFileMetadata("1", "Linkja Project", numHashColumns, 0,
-      new byte[HashFileWriter.SESSION_KEY_LENGTH], "signature");
+      sessionKey, "signature");
     try (BufferedOutputStream stream = new BufferedOutputStream(Files.newOutputStream(file))) {
       metadata.write(stream, resource("public-test.key").toFile(), new ReferenceCrypto());
     }
+    List<byte[]> decrypted = new ArrayList<>();
+    Crypto capturingCrypto = new ReferenceCrypto() {
+      @Override
+      public RsaResult rsaDecrypt(byte[] data, byte[] key) {
+        RsaResult result = super.rsaDecrypt(data, key);
+        decrypted.add(result.data);
+        return result;
+      }
+    };
     long openFiles = openFileCount();
     LinkjaException error = assertThrows(LinkjaException.class,
-      () -> new HashFileReader(file, privateKey(), new ReferenceCrypto()));
+      () -> new HashFileReader(file, privateKey(), capturingCrypto));
+    // The first decrypt gives the session key.
+    assertArrayEquals(new byte[HashFileWriter.SESSION_KEY_LENGTH], decrypted.get(0));
     assertEquals(String.format("A v1 hash file has 11 hash columns, but its header says %d", numHashColumns),
       error.getMessage());
     assertNoFileLeftOpen(openFiles);
@@ -257,5 +270,16 @@ class HashFileReaderTest {
     try (HashFileReader reader = new HashFileReader(lowercaseFile, privateKey(), new ReferenceCrypto())) {
       assertArrayEquals(Arrays.stream(plainRow).map(HashFileReaderTest::readValueOf).toArray(), reader.readRow());
     }
+  }
+
+  @Test
+  void close_zeroesTheSessionKey(@TempDir Path folder) throws Exception {
+    HashFileReader reader = new HashFileReader(writeHashFile(folder, "hashes.enc", row("A")), privateKey(),
+      new ReferenceCrypto());
+    byte[] sessionKey = reader.metadata().getSessionKey();
+    assertArrayEquals(new ReferenceCrypto().generateKey(HashFileWriter.SESSION_KEY_LENGTH), sessionKey);
+    reader.close();
+    assertArrayEquals(new byte[HashFileWriter.SESSION_KEY_LENGTH], sessionKey);
+    assertNull(reader.metadata().getSessionKey());
   }
 }
