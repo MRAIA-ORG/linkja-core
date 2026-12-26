@@ -253,13 +253,22 @@ public class EncryptedHashFileMetadata {
   }
 
   private static boolean isPassphraseProtectedKey(byte[] rsaPrivateKey) {
-    String pem = new String(rsaPrivateKey, StandardCharsets.US_ASCII);
+    int offset = hasUtf8Bom(rsaPrivateKey) ? 3 : 0;
+    String pem = new String(rsaPrivateKey, offset, rsaPrivateKey.length - offset, StandardCharsets.US_ASCII);
     for (String line : LINE_BREAK.split(pem)) {
-      if (PKCS8_ENCRYPTED_KEY_HEADER.equals(line) || TRADITIONAL_ENCRYPTED_KEY_HEADER.matcher(line).matches()) {
+      String trimmed = line.stripTrailing();
+      if (PKCS8_ENCRYPTED_KEY_HEADER.equals(trimmed) || TRADITIONAL_ENCRYPTED_KEY_HEADER.matcher(trimmed).matches()) {
         return true;
       }
     }
     return false;
+  }
+
+  private static boolean hasUtf8Bom(byte[] bytes) {
+    return bytes.length >= 3
+      && bytes[0] == (byte) 0xEF
+      && bytes[1] == (byte) 0xBB
+      && bytes[2] == (byte) 0xBF;
   }
 
   private static String readStringFromStream(BufferedInputStream stream, String dataElementName) throws LinkjaException, IOException {
