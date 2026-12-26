@@ -47,8 +47,9 @@ public class HashFileReader implements Closeable {
   }
 
   /**
-   * Gives the values of the next row, or null after the last row. Throws LinkjaException when the file ends before
-   * the number of rows its header gives, or has more data after them.
+   * Gives the values of the next row, or null after the last row. Throws LinkjaException when a hash value block is
+   * invalid, when the file ends before the number of rows its header gives, or when data follows the last row. Do not
+   * call readRow again after an error.
    */
   public String[] readRow() throws IOException, LinkjaException {
     if (numRows == metadata.getNumHashRows()) {

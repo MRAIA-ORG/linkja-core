@@ -17,6 +17,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.Arrays;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -193,16 +194,59 @@ class EncryptedHashFileMetadataValidationTest {
     assertEquals("Invalid number of hash rows in header - found -1", readExpectingError(bytes).getMessage());
   }
 
-  @Test
-  void read_rejectsNonPositiveSessionKeySize() throws Exception {
-    byte[] bytes = buildHeaderBytes(1, null, null, 11, 0, 0, SIGNATURE.length(), null, null);
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  void read_rejectsNonPositiveSessionKeySize(int badSize) throws Exception {
+    byte[] bytes = buildHeaderBytes(1, null, null, 11, 0, badSize, SIGNATURE.length(), null, null);
     assertEquals("Invalid session key length (too short) in header", readExpectingError(bytes).getMessage());
   }
 
-  @Test
-  void read_rejectsNonPositiveCryptoSignatureSize() throws Exception {
-    byte[] bytes = buildHeaderBytes(1, null, null, 11, 0, SESSION_KEY.length, 0, null, null);
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  void read_rejectsNonPositiveCryptoSignatureSize(int badSize) throws Exception {
+    byte[] bytes = buildHeaderBytes(1, null, null, 11, 0, SESSION_KEY.length, badSize, null, null);
     assertEquals("Invalid crypto signature size (too short) in header", readExpectingError(bytes).getMessage());
+  }
+
+  @Test
+  void read_acceptsMaximumLengthIds() throws Exception {
+    String maxSite = "S".repeat(EncryptedHashFileMetadata.INPUT_BUFFER_LENGTH);
+    String maxProject = "P".repeat(EncryptedHashFileMetadata.INPUT_BUFFER_LENGTH);
+    ByteArrayOutputStream out = new ByteArrayOutputStream();
+    BufferedOutputStream bufferedOut = new BufferedOutputStream(out);
+    EncryptedHashFileMetadata written = new EncryptedHashFileMetadata(
+      maxSite, maxProject, 11, 0L, SESSION_KEY, SIGNATURE);
+    written.write(bufferedOut, resourceFile("public-test.key"), passThroughCrypto());
+    bufferedOut.flush();
+
+    BufferedInputStream in = new BufferedInputStream(new ByteArrayInputStream(out.toByteArray()));
+    EncryptedHashFileMetadata read = EncryptedHashFileMetadata.read(
+      in, resourceFile("private-test.key"), passThroughCrypto());
+    assertEquals(maxSite, read.getSiteId());
+    assertEquals(maxProject, read.getProjectId());
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {0, -1})
+  void read_rejectsNonPositiveSiteIdLength(int badLength) throws Exception {
+    byte[] bytes = buildHeaderBytes(1, badLength, null, 11, 0, SESSION_KEY.length, SIGNATURE.length(), null, null);
+    assertEquals("Invalid site ID length (too short) in header", readExpectingError(bytes).getMessage());
+  }
+
+  @Test
+  void read_rejectsShortSiteIdData() throws Exception {
+    byte[] bytes = buildHeaderBytes(1, 10, null, 11, 0, SESSION_KEY.length, SIGNATURE.length(), null, null);
+    // Keep the start block, version, and site ID length (39 bytes) plus 3 bytes of the 10-byte site ID.
+    byte[] truncated = Arrays.copyOf(bytes, 42);
+    assertEquals("Invalid site ID in header", readExpectingError(truncated).getMessage());
+  }
+
+  @Test
+  void read_rejectsMissingBlockDelimiter() throws Exception {
+    byte[] bytes = buildHeaderBytes(1, null, null, 11, 0, SESSION_KEY.length, SIGNATURE.length(), null, null);
+    // Offset 34 is the newline delimiter right after the 4-byte metadataVersion field.
+    bytes[34] = 'X';
+    assertEquals("Missing or invalid delimiter after metadata version", readExpectingError(bytes).getMessage());
   }
 
   @Test
