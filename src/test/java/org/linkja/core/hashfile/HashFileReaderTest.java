@@ -209,4 +209,35 @@ class HashFileReaderTest {
       assertEquals("The hash file has more data after its 1 rows", error.getMessage());
     }
   }
+
+  @Test
+  void readRow_rejectsMixedZeroBlock(@TempDir Path folder) throws Exception {
+    byte[] bytes = Files.readAllBytes(writeHashFile(folder, "hashes.enc", row("A")));
+    int headerLength = (int) Files.size(writeHashFile(folder, "no-rows.enc"));
+    int columnTwoOffset = headerLength + HashFileWriter.HASH_VALUE_LENGTH;
+    Arrays.fill(bytes, columnTwoOffset, columnTwoOffset + HashFileWriter.HASH_VALUE_LENGTH, (byte) 0);
+    bytes[columnTwoOffset + 1] = 'A';
+    Path damaged = Files.write(folder.resolve("mixed-zero.enc"), bytes);
+
+    try (HashFileReader reader = new HashFileReader(damaged, privateKey(), new ReferenceCrypto())) {
+      LinkjaException error = assertThrows(LinkjaException.class, reader::readRow);
+      assertTrue(error.getMessage().contains("row 1") && error.getMessage().contains("column 2"),
+        error.getMessage());
+    }
+  }
+
+  @Test
+  void readRow_rejectsNonHexBlock(@TempDir Path folder) throws Exception {
+    byte[] bytes = Files.readAllBytes(writeHashFile(folder, "hashes.enc", row("A")));
+    int headerLength = (int) Files.size(writeHashFile(folder, "no-rows.enc"));
+    int columnThreeOffset = headerLength + (2 * HashFileWriter.HASH_VALUE_LENGTH);
+    bytes[columnThreeOffset] = 'G';
+    Path damaged = Files.write(folder.resolve("non-hex.enc"), bytes);
+
+    try (HashFileReader reader = new HashFileReader(damaged, privateKey(), new ReferenceCrypto())) {
+      LinkjaException error = assertThrows(LinkjaException.class, reader::readRow);
+      assertTrue(error.getMessage().contains("row 1") && error.getMessage().contains("column 3"),
+        error.getMessage());
+    }
+  }
 }

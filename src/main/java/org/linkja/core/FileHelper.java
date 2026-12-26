@@ -65,7 +65,7 @@ public class FileHelper {
    */
   public static int readInt(BufferedInputStream stream, String exceptionMessage) throws LinkjaException, IOException {
     byte[] buffer = new byte[Integer.BYTES];
-    int result = stream.read(buffer, 0, Integer.BYTES);
+    int result = stream.readNBytes(buffer, 0, Integer.BYTES);
     if (result != Integer.BYTES) {
       throw new LinkjaException(exceptionMessage);
     }
@@ -85,7 +85,7 @@ public class FileHelper {
   public static long readLong(BufferedInputStream stream, String exceptionMessage) throws LinkjaException, IOException {
     byte[] buffer = new byte[Long.BYTES];
 
-    int result = stream.read(buffer, 0, Long.BYTES);
+    int result = stream.readNBytes(buffer, 0, Long.BYTES);
     if (result != Long.BYTES) {
       throw new LinkjaException(exceptionMessage);
     }

@@ -218,7 +218,7 @@ public class EncryptedHashFileMetadata {
 
   private static void readBlockNameFromStream(BufferedInputStream stream, String blockName, byte[] blockValue) throws IOException, LinkjaException {
     byte[] buffer = new byte[blockValue.length];
-    int result = stream.read(buffer, 0, blockValue.length);
+    int result = stream.readNBytes(buffer, 0, blockValue.length);
     if (result != blockValue.length || !Arrays.equals(buffer, blockValue)) {
       throw new LinkjaException(String.format("Invalid %s block in header", blockName));
     }
@@ -281,9 +281,11 @@ public class EncryptedHashFileMetadata {
     int dataSize = FileHelper.readInt(stream, String.format("Invalid %s length in header", dataElementName));
     if (dataSize <= 0) {
       throw new LinkjaException(String.format("Invalid %s length (too short) in header", dataElementName));
+    } else if (dataSize > INPUT_BUFFER_LENGTH) {
+      throw new LinkjaException(String.format("Invalid %s length (too long) in header", dataElementName));
     }
     byte[] buffer = new byte[dataSize];
-    int result = stream.read(buffer, 0, dataSize);
+    int result = stream.readNBytes(buffer, 0, dataSize);
     if (result != dataSize) {
       throw new LinkjaException(String.format("Invalid %s in header", dataElementName));
     }
@@ -293,7 +295,7 @@ public class EncryptedHashFileMetadata {
 
   private static void readBlockDelimiter(BufferedInputStream stream, String position) throws IOException, LinkjaException {
     byte[] buffer = new byte[BLOCK_DELIMITER_LEN];
-    int result = stream.read(buffer, 0, BLOCK_DELIMITER_LEN);
+    int result = stream.readNBytes(buffer, 0, BLOCK_DELIMITER_LEN);
     if (result != BLOCK_DELIMITER_LEN || buffer[0] != BLOCK_DELIMITER) {
       throw new LinkjaException(String.format("Missing or invalid delimiter after %s", position));
     }
