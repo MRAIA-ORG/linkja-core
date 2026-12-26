@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.linkja.core.EncryptedHashFileMetadata;
 import org.linkja.core.LinkjaException;
 import org.linkja.core.crypto.Crypto;
@@ -207,6 +208,54 @@ class HashFileReaderTest {
       reader.readRow();
       LinkjaException error = assertThrows(LinkjaException.class, reader::readRow);
       assertEquals("The hash file has more data after its 1 rows", error.getMessage());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(ints = {1, 63})
+  void readRow_rejectsMixedZeroBlock(int nonZeroPosition, @TempDir Path folder) throws Exception {
+    byte[] bytes = Files.readAllBytes(writeHashFile(folder, "hashes.enc", row("A")));
+    int headerLength = (int) Files.size(writeHashFile(folder, "no-rows.enc"));
+    int columnTwoOffset = headerLength + HashFileWriter.HASH_VALUE_LENGTH;
+    Arrays.fill(bytes, columnTwoOffset, columnTwoOffset + HashFileWriter.HASH_VALUE_LENGTH, (byte) 0);
+    bytes[columnTwoOffset + nonZeroPosition] = 'A';
+    Path damaged = Files.write(folder.resolve("mixed-zero-" + nonZeroPosition + ".enc"), bytes);
+
+    try (HashFileReader reader = new HashFileReader(damaged, privateKey(), new ReferenceCrypto())) {
+      LinkjaException error = assertThrows(LinkjaException.class, reader::readRow);
+      assertTrue(error.getMessage().contains("row 1") && error.getMessage().contains("column 2"),
+        error.getMessage());
+    }
+  }
+
+  @ParameterizedTest
+  @ValueSource(chars = {'G', 'g'})
+  void readRow_rejectsNonHexBlock(char badChar, @TempDir Path folder) throws Exception {
+    byte[] bytes = Files.readAllBytes(writeHashFile(folder, "hashes.enc", row("A")));
+    int headerLength = (int) Files.size(writeHashFile(folder, "no-rows.enc"));
+    int columnThreeOffset = headerLength + (2 * HashFileWriter.HASH_VALUE_LENGTH);
+    bytes[columnThreeOffset + HashFileWriter.HASH_VALUE_LENGTH - 1] = (byte) badChar;
+    Path damaged = Files.write(folder.resolve("non-hex-" + badChar + ".enc"), bytes);
+
+    try (HashFileReader reader = new HashFileReader(damaged, privateKey(), new ReferenceCrypto())) {
+      LinkjaException error = assertThrows(LinkjaException.class, reader::readRow);
+      assertTrue(error.getMessage().contains("row 1") && error.getMessage().contains("column 3"),
+        error.getMessage());
+    }
+  }
+
+  @Test
+  void readRow_acceptsLowercaseHexBlock(@TempDir Path folder) throws Exception {
+    String[] plainRow = row("A");
+    byte[] bytes = Files.readAllBytes(writeHashFile(folder, "hashes.enc", plainRow));
+    int headerLength = (int) Files.size(writeHashFile(folder, "no-rows.enc"));
+    String blockHex = new String(bytes, headerLength, HashFileWriter.HASH_VALUE_LENGTH, StandardCharsets.US_ASCII);
+    byte[] lowercaseBlock = blockHex.toLowerCase().getBytes(StandardCharsets.US_ASCII);
+    System.arraycopy(lowercaseBlock, 0, bytes, headerLength, HashFileWriter.HASH_VALUE_LENGTH);
+    Path lowercaseFile = Files.write(folder.resolve("lowercase.enc"), bytes);
+
+    try (HashFileReader reader = new HashFileReader(lowercaseFile, privateKey(), new ReferenceCrypto())) {
+      assertArrayEquals(Arrays.stream(plainRow).map(HashFileReaderTest::readValueOf).toArray(), reader.readRow());
     }
   }
 }

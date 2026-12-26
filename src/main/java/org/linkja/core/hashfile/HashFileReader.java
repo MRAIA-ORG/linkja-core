@@ -47,8 +47,9 @@ public class HashFileReader implements Closeable {
   }
 
   /**
-   * Gives the values of the next row, or null after the last row. Throws LinkjaException when the file ends before
-   * the number of rows its header gives, or has more data after them.
+   * Gives the values of the next row, or null after the last row. Throws LinkjaException when a hash value block is
+   * invalid, when the file ends before the number of rows its header gives, or when data follows the last row. Do not
+   * call readRow again after an error.
    */
   public String[] readRow() throws IOException, LinkjaException {
     if (numRows == metadata.getNumHashRows()) {
@@ -66,11 +67,42 @@ public class HashFileReader implements Closeable {
         throw new LinkjaException(String.format("The hash file ends in row %d, but its header says it has %d rows",
           numRows, metadata.getNumHashRows()));
       }
-      // A hex character is never a zero byte, so a zero first byte marks an empty value (as linkja-matching reads it).
-      values[column] = data[0] == 0 ? "" : crypto.revertSecureHash(new String(data, StandardCharsets.US_ASCII),
-        metadata.getSessionKey(), rowId, Integer.toString(column + 1)).toUpperCase();
+      // A valid block is either 64 zero bytes (empty hash value) or 64 ASCII hex characters.
+      values[column] = isEmptyBlock(data, numRows, column + 1) ? "" : crypto.revertSecureHash(
+        new String(data, StandardCharsets.US_ASCII), metadata.getSessionKey(), rowId,
+        Integer.toString(column + 1)).toUpperCase();
     }
     return values;
+  }
+
+  /**
+   * Checks that a 64-byte hash block is either all zero bytes (empty value) or all ASCII hex characters.
+   * Rejects mixed-zero or non-hex blocks with LinkjaException naming the 1-based row and column.
+   */
+  private static boolean isEmptyBlock(byte[] block, long rowNumber, int columnNumber) throws LinkjaException {
+    int zeroBytes = 0;
+    int hexBytes = 0;
+    for (byte value : block) {
+      if (value == 0) {
+        zeroBytes++;
+      } else if (isAsciiHex(value)) {
+        hexBytes++;
+      }
+    }
+    if (zeroBytes == block.length) {
+      return true;
+    }
+    if (hexBytes == block.length) {
+      return false;
+    }
+    throw new LinkjaException(String.format(
+      "The hash file has an invalid hash value in row %d, column %d", rowNumber, columnNumber));
+  }
+
+  private static boolean isAsciiHex(byte value) {
+    return (value >= '0' && value <= '9')
+      || (value >= 'a' && value <= 'f')
+      || (value >= 'A' && value <= 'F');
   }
 
   @Override
