@@ -13,13 +13,13 @@ cmake . -DINCLUDE_SECRETS=OFF -DCMAKE_BUILD_TYPE=Release
 make linkjacrypto
 ```
 
-On macOS, Homebrew installs `openssl@3` as keg-only. Add `-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` to both `cmake` commands in `## Building` (the public and secret builds). You can also export `OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` in your shell. With Homebrew `openjdk@25`, first run `export JAVA_HOME="$(brew --prefix openjdk@25)"`. For the public build on macOS:
+On macOS, Homebrew installs `openssl@3` as keg-only. Add `-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` to both `cmake` commands (the public and secret builds). You can also run `export OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"` in your shell. With Homebrew `openjdk@25`, first run `export JAVA_HOME="$(brew --prefix openjdk@25)"`. For the public build on macOS:
 
 ```
 cmake . -DINCLUDE_SECRETS=OFF -DCMAKE_BUILD_TYPE=Release -DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
 ```
 
-Remove `CMakeCache.txt` first if a previous configure cached a different OpenSSL version. For full platform instructions, see the [linkja-crypto README](https://github.com/MRAIA-ORG/linkja-crypto/blob/develop/README.md).
+This macOS `cmake` block replaces only the `cmake` line above, so `mvn install -DskipTests` and `make linkjacrypto` also apply. Remove `CMakeCache.txt` first if a previous configure cached a different OpenSSL version. For full platform instructions, see the [linkja-crypto README](https://github.com/MRAIA-ORG/linkja-crypto/blob/develop/README.md).
 
 Then, from this folder:
 
