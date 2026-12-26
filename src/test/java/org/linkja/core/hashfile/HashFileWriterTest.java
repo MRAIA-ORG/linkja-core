@@ -16,7 +16,9 @@ import java.io.IOException;
 import java.lang.management.ManagementFactory;
 import java.lang.management.OperatingSystemMXBean;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
@@ -240,5 +242,48 @@ class HashFileWriterTest {
     assertEquals(rowStart + HashRule.values().length * hashLength, bytes.length);
     byte[] afterPidhash = Arrays.copyOfRange(bytes, rowStart + hashLength, bytes.length);
     assertArrayEquals(new byte[afterPidhash.length], afterPidhash);
+  }
+
+  @Test
+  void constructor_deletesPartialFileWhenPublicKeyIsMissingAndAllowsRetry(@TempDir Path folder) throws Exception {
+    Path output = folder.resolve("hashes.enc");
+    File missingKey = folder.resolve("missing-public.key").toFile();
+
+    assertThrows(NoSuchFileException.class,
+      () -> new HashFileWriter(output, SITE_ID, PROJECT_ID, missingKey, new ReferenceCrypto()));
+    assertFalse(Files.exists(output));
+
+    try (HashFileWriter writer = new HashFileWriter(output, SITE_ID, PROJECT_ID, resource("public-test.key").toFile(),
+      new ReferenceCrypto())) {
+      // A second run on the same path succeeds because the failed constructor removed the partial file.
+    }
+    assertTrue(Files.exists(output));
+  }
+
+  @Test
+  void constructor_deletesPartialFileWhenPublicKeyIsNullAndAllowsRetry(@TempDir Path folder) throws Exception {
+    Path output = folder.resolve("hashes.enc");
+
+    assertThrows(NullPointerException.class,
+      () -> new HashFileWriter(output, SITE_ID, PROJECT_ID, null, new ReferenceCrypto()));
+    assertFalse(Files.exists(output));
+
+    try (HashFileWriter writer = new HashFileWriter(output, SITE_ID, PROJECT_ID, resource("public-test.key").toFile(),
+      new ReferenceCrypto())) {
+      // A second run on the same path succeeds because the failed constructor removed the partial file.
+    }
+    assertTrue(Files.exists(output));
+  }
+
+  @Test
+  void constructor_leavesPreExistingOutputFileUntouched(@TempDir Path folder) throws Exception {
+    Path output = folder.resolve("existing.enc");
+    byte[] originalContent = "existing hash file content".getBytes(StandardCharsets.US_ASCII);
+    Files.write(output, originalContent);
+
+    assertThrows(FileAlreadyExistsException.class,
+      () -> new HashFileWriter(output, SITE_ID, PROJECT_ID, resource("public-test.key").toFile(),
+        new ReferenceCrypto()));
+    assertArrayEquals(originalContent, Files.readAllBytes(output));
   }
 }

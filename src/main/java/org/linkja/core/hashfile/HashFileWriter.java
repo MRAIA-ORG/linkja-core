@@ -16,11 +16,12 @@ import java.nio.file.StandardOpenOption;
 /**
  * Writes a v1 hash file, byte for byte the same as linkja-hashing 1.1.1 (ADR 0001).
  *
- * The constructor makes a new file (it fails if the file is there), a random session key, and writes the header with a
- * row count of 0 and the envelope. writeRow writes the secure hash of each of the 11 plain hash values of one row.
- * An empty or null PIDHASH stops writeRow with an error, because a v1 file never has a row without one. Any other
- * empty or null value is written as 64 zero bytes, the same as linkja-hashing 1.1.1.
- * close writes the final row count into the header. A caller whose run fails removes the file itself.
+ * The constructor makes a new file (it fails without changing an existing file), a random session key, and writes the
+ * header with a row count of 0 and the envelope. If the constructor fails after creating the new file, it closes and
+ * deletes that partial file. writeRow writes the secure hash of each of the 11 plain hash values of one row. An empty
+ * or null PIDHASH stops writeRow with an error, because a v1 file never has a row without one. Any other empty or null
+ * value is written as 64 zero bytes, the same as linkja-hashing 1.1.1. close writes the final row count into the
+ * header. A caller whose run fails after construction removes the file itself.
  */
 public class HashFileWriter implements Closeable {
   public static final int SESSION_KEY_LENGTH = 32;
@@ -47,6 +48,7 @@ public class HashFileWriter implements Closeable {
       metadata.write(stream, aggregatorPublicKey, crypto);
     } catch (Throwable e) {
       closeAfterFailure(stream, e);
+      deleteAfterFailure(path, e);
       throw e;
     }
   }
@@ -84,6 +86,15 @@ public class HashFileWriter implements Closeable {
       stream.close();
     } catch (Throwable closeError) {
       failure.addSuppressed(closeError);
+    }
+  }
+
+  /** Deletes a newly created file after the constructor fails. Any delete error is added to failure as suppressed. */
+  private static void deleteAfterFailure(Path path, Throwable failure) {
+    try {
+      Files.deleteIfExists(path);
+    } catch (Throwable deleteError) {
+      failure.addSuppressed(deleteError);
     }
   }
 
