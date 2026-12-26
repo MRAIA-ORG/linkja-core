@@ -51,7 +51,10 @@ public class EncryptedHashFileMetadata {
     write(stream, rsaPublicKey, new NativeCrypto());
   }
 
-  /** Writes the header and envelope. The envelope is locked with crypto.rsaEncrypt. */
+  /**
+   * Writes the header and envelope. The envelope is locked with crypto.rsaEncrypt. Throws LinkjaException if
+   * encryption returns null.
+   */
   public void write(BufferedOutputStream stream, File rsaPublicKey, Crypto crypto) throws IOException, LinkjaException {
     stream.write(METADATA_START_BLOCK);
     stream.write(BLOCK_DELIMITER);
@@ -95,14 +98,21 @@ public class EncryptedHashFileMetadata {
     stream.write(BLOCK_DELIMITER);
 
     byte[] keyBytes = Files.readAllBytes(rsaPublicKey.toPath());
-    RsaResult result = crypto.rsaEncrypt(sessionKey, keyBytes);
-    FileHelper.writeInt(stream, result.data.length);
-    stream.write(result.data);
-    result = crypto.rsaEncrypt(cryptoSignature.getBytes(), keyBytes);
-    FileHelper.writeInt(stream, result.data.length);
-    stream.write(result.data);
+    writeEncryptedBlock(stream, sessionKey, keyBytes, crypto);
+    writeEncryptedBlock(stream, cryptoSignature.getBytes(), keyBytes, crypto);
     stream.write(ENVELOPE_END_BLOCK);
     stream.write(BLOCK_DELIMITER);
+  }
+
+  private static void writeEncryptedBlock(BufferedOutputStream stream, byte[] data, byte[] rsaPublicKey,
+    Crypto crypto) throws IOException, LinkjaException {
+    RsaResult result = crypto.rsaEncrypt(data, rsaPublicKey);
+    if (result == null) {
+      throw new LinkjaException(
+        "Cannot encrypt the hash file envelope. The public key must be a 2048-bit RSA key in PEM format.");
+    }
+    FileHelper.writeInt(stream, result.data.length);
+    stream.write(result.data);
   }
 
   /**
@@ -128,7 +138,10 @@ public class EncryptedHashFileMetadata {
     return read(stream, rsaPrivateKey, new NativeCrypto());
   }
 
-  /** Reads the header and envelope. The envelope is unlocked with crypto.rsaDecrypt. */
+  /**
+   * Reads the header and envelope. The envelope is unlocked with crypto.rsaDecrypt. Throws LinkjaException if
+   * decryption returns null.
+   */
   public static EncryptedHashFileMetadata read(BufferedInputStream stream, File rsaPrivateKey, Crypto crypto)
     throws IOException, LinkjaException {
     EncryptedHashFileMetadata metadata = new EncryptedHashFileMetadata();
@@ -209,6 +222,12 @@ public class EncryptedHashFileMetadata {
     String dataElementName, int expectedLength, Crypto crypto) throws LinkjaException, IOException {
     byte[] data = readByteArrayFromStream(stream, dataElementName);
     RsaResult decryptResult = crypto.rsaDecrypt(data, rsaPrivateKey);
+    if (decryptResult == null) {
+      throw new LinkjaException(String.format(
+        "Cannot decrypt the %s in the hash file envelope. "
+          + "The private key must be the 2048-bit RSA key in PEM format that matches this file, or the file can be damaged.",
+        dataElementName));
+    }
     if (decryptResult.length != expectedLength) {
       throw new LinkjaException(String.format("The %s was corrupted and could not be read from the header", dataElementName));
     }
