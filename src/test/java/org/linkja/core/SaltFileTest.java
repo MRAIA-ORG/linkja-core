@@ -1,11 +1,16 @@
 package org.linkja.core;
 
+import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestFactory;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.File;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.List;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -83,6 +88,66 @@ class SaltFileTest {
 
     // Make sure it's the same
     assertEquals(validSaltFileContents, saltFileContents);
+  }
+
+  @Test
+  void load_rejectsExtraField(@TempDir Path dir) throws Exception {
+    assertLoadRejected(dir, "1,Site,1234567890123,5756355ac9c50,73414bc3098c7,Linkja Project");
+  }
+
+  @Test
+  void load_rejectsTrailingComma(@TempDir Path dir) throws Exception {
+    assertLoadRejected(dir, "1,Site,5756355ac9c50,73414bc3098c7,Linkja Project,");
+  }
+
+  @Test
+  void loadFromParts_rejectsWrongPartCount() {
+    SaltFile file = new SaltFile();
+    assertThrows(LinkjaException.class, () -> file.loadFromParts(
+            new String[] {"1", "Site", "5756355ac9c50", "73414bc3098c7"}));
+    assertThrows(LinkjaException.class, () -> file.loadFromParts(
+            new String[] {"1", "Site", "5756355ac9c50", "73414bc3098c7", "Proj", "extra"}));
+  }
+
+  @Test
+  void save_nullSite_writesNoFile(@TempDir Path dir) {
+    SaltFile file = new SaltFile();
+    file.setSite(null);
+    Path target = dir.resolve("salt.txt");
+    LinkjaException exception = assertThrows(LinkjaException.class, () -> file.save(target.toFile()));
+    assertEquals("Site cannot be null", exception.getMessage());
+    assertFalse(Files.exists(target));
+  }
+
+  @TestFactory
+  Stream<DynamicTest> save_rejectsSeparators_writesNoFile(@TempDir Path dir) {
+    List<String> fields = List.of("site ID", "site name", "private salt", "project salt", "project name");
+    return fields.stream().flatMap(field -> Stream.of(",", "\r", "\n").map(separator ->
+            DynamicTest.dynamicTest(String.format("%s with U+%04X", field, (int) separator.charAt(0)), () -> {
+              // The separator sits mid-value, because Site trims leading and trailing line breaks
+              String bad = "secretvalue" + separator + "1234567890";
+              SaltFile file = new SaltFile();
+              file.loadFromParts(new String[] {"1", "Site", "5756355ac9c50", "73414bc3098c7", "Proj"});
+              Site site = new Site();
+              site.setSiteID(field.equals("site ID") ? bad : "1");
+              site.setSiteName(field.equals("site name") ? bad : "Site");
+              file.setSite(site);
+              if (field.equals("private salt")) file.setPrivateSalt(bad);
+              if (field.equals("project salt")) file.setProjectSalt(bad);
+              if (field.equals("project name")) file.setProjectName(bad);
+
+              Path target = dir.resolve("salt.txt");
+              LinkjaException exception = assertThrows(LinkjaException.class, () -> file.save(target.toFile()));
+              // An exact match also proves that the message does not carry the value
+              assertEquals(String.format("The %s cannot contain a comma or line break", field), exception.getMessage());
+              assertFalse(Files.exists(target));
+            })));
+  }
+
+  private static void assertLoadRejected(Path dir, String line) throws Exception {
+    Path saltFile = Files.writeString(dir.resolve("salt.txt"), line);
+    SaltFile file = new SaltFile();
+    assertThrows(LinkjaException.class, () -> file.load(saltFile.toFile()));
   }
 
   @Test
