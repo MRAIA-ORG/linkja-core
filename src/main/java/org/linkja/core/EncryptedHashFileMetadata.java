@@ -12,7 +12,7 @@ import java.util.Arrays;
 import java.util.regex.Pattern;
 
 public class EncryptedHashFileMetadata {
-  private static final int METADATA_VERSION = 1;
+  static final int METADATA_VERSION = 1;
   private static final byte[] METADATA_START_BLOCK = "-----BEGIN LINKJA HEADER-----".getBytes();
   private static final byte[] METADATA_END_BLOCK = "-----END LINKJA HEADER-----".getBytes();
   private static final byte[] ENVELOPE_START_BLOCK = "-----BEGIN LINKJA ENVELOPE-----".getBytes();

@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.linkja.core.crypto.Crypto;
 import org.linkja.core.crypto.FakeCrypto;
 import org.linkja.crypto.RsaResult;
@@ -27,6 +28,8 @@ import static org.linkja.core.EncryptedHashFileMetadataValidationTest.resourceFi
 class EncryptedHashFileMetadataWriteTest {
   private static final String SIGNATURE = "TESTSIG";
   private static final String TOO_LONG_ID = "1".repeat(EncryptedHashFileMetadata.INPUT_BUFFER_LENGTH + 1);
+  private static final String NO_COMPLETE_HEADER = "Unable to update the number of hash rows in the output file until "
+    + "you have created the output file using write";
 
   private static EncryptedHashFileMetadata metadata(String siteId) {
     return new EncryptedHashFileMetadata(siteId, "P", 11, 0, new byte[32], SIGNATURE);
@@ -63,6 +66,14 @@ class EncryptedHashFileMetadataWriteTest {
       numHashRows, new byte[sessionKeyLength], cryptoSignature)));
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {-1, 0, 2})
+  void write_rejectsAnUnknownMetadataVersion(int version) throws Exception {
+    EncryptedHashFileMetadata metadata = metadata("1");
+    metadata.setMetadataVersion(version);
+    assertEquals("The metadata version must be 1, but is " + version, errorBeforeTheFirstByte(metadata));
+  }
+
   @Test
   void write_rejectsAClearedSessionKey() throws Exception {
     EncryptedHashFileMetadata metadata = metadata("1");
@@ -90,10 +101,13 @@ class EncryptedHashFileMetadataWriteTest {
     assertEquals(numHashRows, read.getNumHashRows());
   }
 
-  /** Checks that writeUpdatedNumHashRows throws LinkjaException and does not change the file. */
-  private static void assertRowCountUpdateRefused(EncryptedHashFileMetadata metadata, Path file) throws IOException {
+  /** Checks that writeUpdatedNumHashRows throws LinkjaException with this message and does not change the file. */
+  private static void assertRowCountUpdateRefused(EncryptedHashFileMetadata metadata, Path file, String message)
+    throws IOException {
     byte[] before = Files.readAllBytes(file);
-    assertThrows(LinkjaException.class, () -> metadata.writeUpdatedNumHashRows(file.toFile()));
+    LinkjaException error = assertThrows(LinkjaException.class,
+      () -> metadata.writeUpdatedNumHashRows(file.toFile()));
+    assertEquals(message, error.getMessage());
     assertArrayEquals(before, Files.readAllBytes(file));
   }
 
@@ -101,7 +115,8 @@ class EncryptedHashFileMetadataWriteTest {
   void writeUpdatedNumHashRows_rejectsAFileAfterARefusedHeader(@TempDir Path folder) throws Exception {
     EncryptedHashFileMetadata metadata = metadata(TOO_LONG_ID);
     errorBeforeTheFirstByte(metadata);
-    assertRowCountUpdateRefused(metadata, Files.write(folder.resolve("hashes.enc"), new byte[64]));
+    assertRowCountUpdateRefused(metadata, Files.write(folder.resolve("hashes.enc"), new byte[64]),
+      NO_COMPLETE_HEADER);
   }
 
   @Test
@@ -122,7 +137,7 @@ class EncryptedHashFileMetadataWriteTest {
         () -> metadata.write(stream, resourceFile("public-test.key"), failingCrypto));
     }
     metadata.setNumHashRows(5);
-    assertRowCountUpdateRefused(metadata, file);
+    assertRowCountUpdateRefused(metadata, file, NO_COMPLETE_HEADER);
   }
 
   @Test
@@ -133,6 +148,6 @@ class EncryptedHashFileMetadataWriteTest {
       metadata.write(stream, resourceFile("public-test.key"), passThroughCrypto());
     }
     metadata.setNumHashRows(-1);
-    assertRowCountUpdateRefused(metadata, file);
+    assertRowCountUpdateRefused(metadata, file, "The number of hash rows cannot be negative, but is -1");
   }
 }
