@@ -12,6 +12,9 @@ public class SaltFile {
 
   public final static int NUM_SALT_PARTS = 5;
 
+  // Some editors put a UTF-8 byte order mark at the start of a file.  Java keeps it as this character.
+  private final static String BYTE_ORDER_MARK = "\uFEFF";
+
   /**
    * This is the absolute minimum that we will allow to be specified for the salt length file.  This is enforced
    * to protect privacy of the data, since validation was done on a minimum salt length of 13.
@@ -91,8 +94,11 @@ public class SaltFile {
       throw new LinkjaException("The salt file must contain exactly one line");
     }
 
-    String[] saltParts = saltMessage.get(0).split(SALT_FILE_DELIMITER, -1);
-    loadFromParts(saltParts);
+    String line = saltMessage.get(0);
+    if (line.startsWith(BYTE_ORDER_MARK)) {
+      line = line.substring(BYTE_ORDER_MARK.length());
+    }
+    loadFromParts(line.split(SALT_FILE_DELIMITER, -1));
   }
 
   /**
@@ -113,6 +119,12 @@ public class SaltFile {
     rejectSaltFileSeparators("private salt", getPrivateSalt());
     rejectSaltFileSeparators("project salt", getProjectSalt());
     rejectSaltFileSeparators("project name", getProjectName());
+    rejectBlank("site ID", site.getSiteID());
+    rejectBlank("project name", getProjectName());
+    // load removes the mark, so it would give back a different site ID
+    if (site.getSiteID().startsWith(BYTE_ORDER_MARK)) {
+      throw new LinkjaException("The site ID cannot start with a byte order mark");
+    }
 
     try (PrintWriter out = new PrintWriter(saltFile)) {
       out.print(site.getSiteID());
@@ -134,10 +146,19 @@ public class SaltFile {
     }
   }
 
+  private static void rejectBlank(String fieldName, String value) throws LinkjaException {
+    if (value == null || value.trim().isEmpty()) {
+      throw new LinkjaException(String.format("The %s cannot be empty", fieldName));
+    }
+  }
+
   public void loadFromParts(String[] parts) throws LinkjaException {
     if (parts == null || parts.length != NUM_SALT_PARTS) {
       throw new LinkjaException("The salt file was not in the expected format.  Please confirm that you are referencing the correct file");
     }
+
+    rejectBlank("site ID", parts[0]);
+    rejectBlank("project name", parts[4]);
 
     // At this point we have to assume that everything is in the right position, so we will load by position.
     site.setSiteID(parts[0]);
