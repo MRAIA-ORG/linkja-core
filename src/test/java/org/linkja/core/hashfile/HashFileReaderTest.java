@@ -257,6 +257,36 @@ class HashFileReaderTest {
     }
   }
 
+  @ParameterizedTest
+  @ValueSource(ints = {1, 2})
+  void readRow_rejectsAnEmptyPidhash(int badRow, @TempDir Path folder) throws Exception {
+    byte[] bytes = Files.readAllBytes(writeHashFile(folder, "hashes.enc", row("A"), row("B")));
+    int headerLength = (int) Files.size(writeHashFile(folder, "no-rows.enc"));
+    int pidhashOffset = headerLength + (badRow - 1) * HashRule.values().length * HashFileWriter.HASH_VALUE_LENGTH;
+    Arrays.fill(bytes, pidhashOffset, pidhashOffset + HashFileWriter.HASH_VALUE_LENGTH, (byte) 0);
+    Path damaged = Files.write(folder.resolve("empty-pidhash.enc"), bytes);
+
+    try (HashFileReader reader = new HashFileReader(damaged, privateKey(), new ReferenceCrypto())) {
+      for (int goodRow = 1; goodRow < badRow; goodRow++) {
+        assertNotNull(reader.readRow());
+      }
+      LinkjaException error = assertThrows(LinkjaException.class, reader::readRow);
+      assertEquals(String.format("The hash file has an empty PIDHASH in row %d, column 1", badRow),
+        error.getMessage());
+    }
+  }
+
+  @Test
+  void readRow_acceptsAnEmptyValueInEachColumnAfterPidhash(@TempDir Path folder) throws Exception {
+    String[] plainRow = row(null);
+    plainRow[HashRule.PIDHASH.ordinal()] = "A";
+    try (HashFileReader reader = new HashFileReader(writeHashFile(folder, "hashes.enc", plainRow), privateKey(),
+      new ReferenceCrypto())) {
+      assertArrayEquals(Arrays.stream(plainRow).map(HashFileReaderTest::readValueOf).toArray(), reader.readRow());
+      assertNull(reader.readRow());
+    }
+  }
+
   @Test
   void readRow_acceptsLowercaseHexBlock(@TempDir Path folder) throws Exception {
     String[] plainRow = row("A");

@@ -19,7 +19,8 @@ import java.nio.file.Path;
  * truncated header, or one without 11 hash columns, throws LinkjaException with a message that names the part that is
  * wrong. readRow gives the values of one row, in HashRule order: each secure hash with the session key, row ID and
  * token ID taken out again, in upper case, and "" for an empty value (64 zero bytes). close and a failed constructor
- * overwrite the session key with zero bytes.
+ * overwrite the session key with zero bytes. An empty PIDHASH is an error, because a v1 file never has a row without
+ * one.
  */
 public class HashFileReader implements Closeable {
   private final Crypto crypto;
@@ -54,8 +55,8 @@ public class HashFileReader implements Closeable {
 
   /**
    * Gives the values of the next row, or null after the last row. Throws LinkjaException when a hash value block is
-   * invalid, when the file ends before the number of rows its header gives, or when data follows the last row. Do not
-   * call readRow again after an error.
+   * invalid, when a PIDHASH is empty, when the file ends before the number of rows its header gives, or when data
+   * follows the last row. Do not call readRow again after an error.
    */
   public String[] readRow() throws IOException, LinkjaException {
     if (numRows == metadata.getNumHashRows()) {
@@ -74,7 +75,12 @@ public class HashFileReader implements Closeable {
           numRows, metadata.getNumHashRows()));
       }
       // A valid block is either 64 zero bytes (empty hash value) or 64 ASCII hex characters.
-      values[column] = isEmptyBlock(data, numRows, column + 1) ? "" : crypto.revertSecureHash(
+      boolean empty = isEmptyBlock(data, numRows, column + 1);
+      if (empty && column == HashRule.PIDHASH.ordinal()) {
+        throw new LinkjaException(String.format("The hash file has an empty PIDHASH in row %d, column %d", numRows,
+          column + 1));
+      }
+      values[column] = empty ? "" : crypto.revertSecureHash(
         new String(data, StandardCharsets.US_ASCII), metadata.getSessionKey(), rowId,
         Integer.toString(column + 1)).toUpperCase();
     }
