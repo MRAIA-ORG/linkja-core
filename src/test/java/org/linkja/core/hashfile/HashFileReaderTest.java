@@ -273,6 +273,19 @@ class HashFileReaderTest {
   }
 
   @Test
+  void readRow_rejectsAnEmptyPidhash(@TempDir Path folder) throws Exception {
+    byte[] bytes = Files.readAllBytes(writeHashFile(folder, "hashes.enc", row("A")));
+    int headerLength = (int) Files.size(writeHashFile(folder, "no-rows.enc"));
+    Arrays.fill(bytes, headerLength, headerLength + HashFileWriter.HASH_VALUE_LENGTH, (byte) 0);
+    Path changed = Files.write(folder.resolve("changed.enc"), bytes);
+
+    try (HashFileReader reader = new HashFileReader(changed, privateKey(), new ReferenceCrypto())) {
+      LinkjaException error = assertThrows(LinkjaException.class, reader::readRow);
+      assertEquals("The hash file has an empty PIDHASH in row 1, column 1", error.getMessage());
+    }
+  }
+
+  @Test
   void close_zeroesTheSessionKey(@TempDir Path folder) throws Exception {
     HashFileReader reader = new HashFileReader(writeHashFile(folder, "hashes.enc", row("A")), privateKey(),
       new ReferenceCrypto());

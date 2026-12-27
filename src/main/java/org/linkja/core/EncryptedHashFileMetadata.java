@@ -64,6 +64,8 @@ public class EncryptedHashFileMetadata {
    * encryption returns null.
    */
   public void write(BufferedOutputStream stream, File rsaPublicKey, Crypto crypto) throws IOException, LinkjaException {
+    HashFileHeaderCheck.checkWritable(this);
+
     stream.write(METADATA_START_BLOCK);
     stream.write(BLOCK_DELIMITER);
 
@@ -71,24 +73,12 @@ public class EncryptedHashFileMetadata {
     FileHelper.writeInt(stream, metadataVersion);
     stream.write(BLOCK_DELIMITER);
 
-    numHashRowsPosition = METADATA_START_BLOCK.length + (BLOCK_DELIMITER_LEN * 2) + INT_BLOCK_LEN;
-
     // Project and site metadata block
-    if (siteId.length() > INPUT_BUFFER_LENGTH) {
-      throw new LinkjaException(String.format("The site ID cannot exceed %d bytes, but is %d",
-        INPUT_BUFFER_LENGTH, siteId.length()));
-    }
-    else if (projectId.length() > INPUT_BUFFER_LENGTH) {
-      throw new LinkjaException(String.format("The project ID cannot exceed %d bytes, but is %d",
-        INPUT_BUFFER_LENGTH, projectId.length()));
-    }
     FileHelper.writeInt(stream, siteId.length());
     stream.write(siteId.getBytes());
     FileHelper.writeInt(stream, projectId.length());
     stream.write(projectId.getBytes());
     FileHelper.writeInt(stream, numHashColumns);
-
-    numHashRowsPosition += siteId.length() + projectId.length() + (INT_BLOCK_LEN * 3);
 
     FileHelper.writeLong(stream, numHashRows);
     stream.write(BLOCK_DELIMITER);
@@ -110,6 +100,10 @@ public class EncryptedHashFileMetadata {
     writeEncryptedBlock(stream, cryptoSignature.getBytes(), keyBytes, crypto);
     stream.write(ENVELOPE_END_BLOCK);
     stream.write(BLOCK_DELIMITER);
+
+    // Set last, so a failed write leaves no position for writeUpdatedNumHashRows
+    numHashRowsPosition = METADATA_START_BLOCK.length + (BLOCK_DELIMITER_LEN * 2) + INT_BLOCK_LEN
+      + siteId.length() + projectId.length() + (INT_BLOCK_LEN * 3);
   }
 
   private static void writeEncryptedBlock(BufferedOutputStream stream, byte[] data, byte[] rsaPublicKey,
@@ -135,6 +129,7 @@ public class EncryptedHashFileMetadata {
     if (numHashRowsPosition <= 0) {
       throw new LinkjaException("Unable to update the number of hash rows in the output file until you have created the output file using write");
     }
+    HashFileHeaderCheck.checkNumHashRows(numHashRows);
 
     try(RandomAccessFile raf = new RandomAccessFile(file, "rw")) {
       raf.seek(numHashRowsPosition);
