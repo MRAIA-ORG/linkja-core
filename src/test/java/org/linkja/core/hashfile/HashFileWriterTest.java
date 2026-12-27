@@ -3,6 +3,7 @@ package org.linkja.core.hashfile;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.NullAndEmptySource;
 import com.sun.management.UnixOperatingSystemMXBean;
 import org.linkja.core.EncryptedHashFileMetadata;
@@ -297,6 +298,18 @@ class HashFileWriterTest {
       // A second run on the same path succeeds because the failed constructor removed the partial file.
     }
     assertTrue(Files.exists(output));
+  }
+
+  @ParameterizedTest
+  @CsvSource({"'', Linkja Project, site ID", "1, '', project ID"})
+  void constructor_rejectsAnEmptyIdAndLeavesNoFile(String siteId, String projectId, String field, @TempDir Path folder)
+    throws Exception {
+    Path output = folder.resolve("hashes.enc");
+    File publicKey = resource("public-test.key").toFile();
+    LinkjaException error = assertThrows(LinkjaException.class,
+      () -> new HashFileWriter(output, siteId, projectId, publicKey, new ReferenceCrypto()));
+    assertEquals(String.format("The %s cannot be empty", field), error.getMessage());
+    assertFalse(Files.exists(output));
   }
 
   @Test

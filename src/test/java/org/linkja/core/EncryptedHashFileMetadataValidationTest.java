@@ -30,7 +30,7 @@ class EncryptedHashFileMetadataValidationTest {
   private static final byte[] SESSION_KEY = "0123456789abcdef0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
   private static final String SIGNATURE = "TESTSIG";
 
-  private static Crypto passThroughCrypto() {
+  static Crypto passThroughCrypto() {
     return new FakeCrypto() {
       @Override
       public RsaResult rsaEncrypt(byte[] data, byte[] key) {
@@ -50,7 +50,7 @@ class EncryptedHashFileMetadataValidationTest {
     };
   }
 
-  private static File resourceFile(String name) throws Exception {
+  static File resourceFile(String name) throws Exception {
     return new File(EncryptedHashFileMetadataValidationTest.class.getClassLoader().getResource(name).toURI());
   }
 
