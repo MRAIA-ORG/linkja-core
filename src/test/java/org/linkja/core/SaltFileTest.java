@@ -4,6 +4,8 @@ import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 
 import java.io.File;
 import java.nio.file.Files;
@@ -142,6 +144,68 @@ class SaltFileTest {
               assertEquals(String.format("The %s cannot contain a comma or line break", field), exception.getMessage());
               assertFalse(Files.exists(target));
             })));
+  }
+
+  @Test
+  void load_ignoresAByteOrderMark(@TempDir Path dir) throws Exception {
+    String line = "1,Site,5756355ac9c50,73414bc3098c7,Linkja Project";
+    SaltFile file = new SaltFile();
+    file.load(Files.writeString(dir.resolve("mark.txt"), "\uFEFF" + line).toFile());
+    assertEquals("1", file.getSiteID());
+
+    // The saved file has each value, and no mark
+    Path saved = dir.resolve("saved.txt");
+    file.save(saved.toFile());
+    assertEquals(line + System.lineSeparator(), Files.readString(saved));
+  }
+
+  @Test
+  void load_removesOnlyTheFirstByteOrderMark(@TempDir Path dir) throws Exception {
+    SaltFile file = new SaltFile();
+    file.load(Files.writeString(dir.resolve("marks.txt"),
+            "\uFEFF\uFEFF1,\uFEFFSite,5756355ac9c50,73414bc3098c7,Proj").toFile());
+    assertEquals("\uFEFF1", file.getSiteID());
+    assertEquals("\uFEFFSite", file.getSiteName());
+  }
+
+  @ParameterizedTest
+  @CsvSource({"'',Proj,site ID", "'  ',Proj,site ID", "\uFEFF,Proj,site ID", "1,'',project name", "1,'  ',project name"})
+  void load_rejectsABlankId(String siteID, String projectName, String field, @TempDir Path dir) throws Exception {
+    Path saltFile = Files.writeString(dir.resolve("salt.txt"),
+            siteID + ",Site,5756355ac9c50,73414bc3098c7," + projectName);
+    LinkjaException exception = assertThrows(LinkjaException.class, () -> new SaltFile().load(saltFile.toFile()));
+    assertEquals(String.format("The %s cannot be empty", field), exception.getMessage());
+  }
+
+  @ParameterizedTest
+  @CsvSource({",Proj,site ID", "2,,project name"})
+  void loadFromParts_rejectsANullId_keepsTheOldValues(String siteID, String projectName, String field)
+          throws Exception {
+    SaltFile file = new SaltFile();
+    file.loadFromParts(new String[] {"1", "Site", "5756355ac9c50", "73414bc3098c7", "Old"});
+    LinkjaException exception = assertThrows(LinkjaException.class, () -> file.loadFromParts(
+            new String[] {siteID, "Site", "5756355ac9c50", "73414bc3098c7", projectName}));
+    assertEquals(String.format("The %s cannot be empty", field), exception.getMessage());
+    assertEquals("1", file.getSiteID());
+    assertEquals("Old", file.getProjectName());
+  }
+
+  @ParameterizedTest
+  @CsvSource({
+          ",Proj,The site ID cannot be empty", "'',Proj,The site ID cannot be empty",
+          "'  ',Proj,The site ID cannot be empty", "\uFEFF1,Proj,The site ID cannot start with a byte order mark",
+          "1,,The project name cannot be empty", "1,'',The project name cannot be empty",
+          "1,'  ',The project name cannot be empty"})
+  void save_rejectsAnUnusableId_writesNoFile(String siteID, String projectName, String message, @TempDir Path dir)
+          throws Exception {
+    SaltFile file = new SaltFile();
+    file.loadFromParts(new String[] {"1", "Site", "5756355ac9c50", "73414bc3098c7", "Proj"});
+    file.setSite(new Site(siteID, "Site"));
+    file.setProjectName(projectName);
+    Path target = dir.resolve("salt.txt");
+    LinkjaException exception = assertThrows(LinkjaException.class, () -> file.save(target.toFile()));
+    assertEquals(message, exception.getMessage());
+    assertFalse(Files.exists(target));
   }
 
   private static void assertLoadRejected(Path dir, String line) throws Exception {
