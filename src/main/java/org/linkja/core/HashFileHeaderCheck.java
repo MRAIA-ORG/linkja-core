@@ -12,6 +12,10 @@ final class HashFileHeaderCheck {
 
   /** Throws LinkjaException for the first header field that read does not accept. */
   static void checkWritable(EncryptedHashFileMetadata metadata) throws LinkjaException {
+    if (metadata.getMetadataVersion() != EncryptedHashFileMetadata.METADATA_VERSION) {
+      throw new LinkjaException(String.format("The metadata version must be %d, but is %d",
+        EncryptedHashFileMetadata.METADATA_VERSION, metadata.getMetadataVersion()));
+    }
     checkId("site ID", metadata.getSiteId());
     checkId("project ID", metadata.getProjectId());
     if (metadata.getNumHashColumns() <= 0) {

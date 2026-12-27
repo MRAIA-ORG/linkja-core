@@ -169,7 +169,8 @@ class SaltFileTest {
   }
 
   @ParameterizedTest
-  @CsvSource({"'',Proj,site ID", "'  ',Proj,site ID", "\uFEFF,Proj,site ID", "1,'',project name", "1,'  ',project name"})
+  @CsvSource({"'',Proj,site ID", "'  ',Proj,site ID", "\uFEFF,Proj,site ID",
+          "1,'',project name", "1,'  ',project name"})
   void load_rejectsABlankId(String siteID, String projectName, String field, @TempDir Path dir) throws Exception {
     Path saltFile = Files.writeString(dir.resolve("salt.txt"),
             siteID + ",Site,5756355ac9c50,73414bc3098c7," + projectName);
