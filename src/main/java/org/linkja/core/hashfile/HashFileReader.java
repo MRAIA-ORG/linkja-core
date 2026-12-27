@@ -74,7 +74,12 @@ public class HashFileReader implements Closeable {
           numRows, metadata.getNumHashRows()));
       }
       // A valid block is either 64 zero bytes (empty hash value) or 64 ASCII hex characters.
-      values[column] = isEmptyBlock(data, numRows, column + 1) ? "" : crypto.revertSecureHash(
+      boolean empty = isEmptyBlock(data, numRows, column + 1);
+      if (empty && column == HashRule.PIDHASH.ordinal()) {
+        throw new LinkjaException(String.format("The hash file has an empty PIDHASH in row %d, column %d",
+          numRows, column + 1));
+      }
+      values[column] = empty ? "" : crypto.revertSecureHash(
         new String(data, StandardCharsets.US_ASCII), metadata.getSessionKey(), rowId,
         Integer.toString(column + 1)).toUpperCase();
     }
